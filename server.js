@@ -1,12 +1,7 @@
-/**
- * PowerfulAI - Claude-like Chat Interface with Code Generation
- * Features: Chat management, code generation, persistent storage
- */
-
 const http = require('http');
-const url = require('url');
 const fs = require('fs');
 const path = require('path');
+const { spawn } = require('child_process');
 const PowerfulAI = require('./index');
 
 const PORT = 3000;
@@ -14,13 +9,11 @@ const DATA_DIR = path.join(__dirname, 'data');
 const CHATS_DIR = path.join(DATA_DIR, 'chats');
 const MODELS_DIR = path.join(DATA_DIR, 'models');
 
-// Ensure directories exist
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR);
-if (!fs.existsSync(CHATS_DIR)) fs.mkdirSync(CHATS_DIR);
-if (!fs.existsSync(MODELS_DIR)) fs.mkdirSync(MODELS_DIR);
+fs.mkdirSync(DATA_DIR, { recursive: true });
+fs.mkdirSync(CHATS_DIR, { recursive: true });
+fs.mkdirSync(MODELS_DIR, { recursive: true });
 
-// Initialize AI
-let ai = new PowerfulAI({
+const ai = new PowerfulAI({
   modelSize: 'large',
   learningRate: 0.01,
   maxIterations: 100,
@@ -29,91 +22,90 @@ let ai = new PowerfulAI({
   enableAgents: true
 });
 
-// Load persisted model data
 function loadModelData() {
   const modelFile = path.join(MODELS_DIR, 'model.json');
   if (fs.existsSync(modelFile)) {
     try {
-      const data = JSON.parse(fs.readFileSync(modelFile, 'utf-8'));
-      console.log('✅ Model data loaded from disk');
-      return data;
+      return JSON.parse(fs.readFileSync(modelFile, 'utf8'));
     } catch (error) {
-      console.log('⚠️  Could not load model data:', error.message);
+      console.warn('Could not load model data:', error.message);
     }
   }
   return null;
 }
 
-// Save model data
 function saveModelData(data) {
   const modelFile = path.join(MODELS_DIR, 'model.json');
   try {
     fs.writeFileSync(modelFile, JSON.stringify(data, null, 2));
-    console.log('💾 Model data saved to disk');
   } catch (error) {
-    console.log('⚠️  Could not save model data:', error.message);
+    console.warn('Could not save model data:', error.message);
   }
 }
 
-// Load chat from disk
 function loadChat(chatId) {
   const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
   if (fs.existsSync(chatFile)) {
-    return JSON.parse(fs.readFileSync(chatFile, 'utf-8'));
+    try {
+      return JSON.parse(fs.readFileSync(chatFile, 'utf8'));
+    } catch (error) {
+      console.warn('Could not read chat:', error.message);
+    }
   }
   return null;
 }
 
-// Save chat to disk
 function saveChat(chatId, chat) {
   const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
   fs.writeFileSync(chatFile, JSON.stringify(chat, null, 2));
 }
 
-// Get all chats
 function getAllChats() {
   const chats = [];
   if (fs.existsSync(CHATS_DIR)) {
-    const files = fs.readdirSync(CHATS_DIR);
+    const files = fs.readdirSync(CHATS_DIR).filter(file => file.endsWith('.json'));
     for (const file of files) {
-      if (file.endsWith('.json')) {
-        const chatId = file.replace('.json', '');
-        const chat = loadChat(chatId);
+      const chatId = file.replace(/\.json$/, '');
+      const chat = loadChat(chatId);
+      if (chat) {
         chats.push({
           id: chatId,
-          title: chat.title,
+          title: chat.title || 'Untitled Chat',
           created: chat.created,
           updated: chat.updated,
-          messageCount: chat.messages.length
+          messageCount: Array.isArray(chat.messages) ? chat.messages.length : 0
         });
       }
     }
   }
-  return chats.sort((a, b) => new Date(b.updated) - new Date(a.updated));
+  return chats.sort((a, b) => new Date(b.updated || 0) - new Date(a.updated || 0));
 }
 
-// Generate code from AI response
-async function generateCode(prompt, context) {
+async function generateCode(prompt) {
   try {
-    // Use NLP to understand the request
     const analysis = await ai.think(prompt);
-    
-    // Generate code based on the intent
-    let code = '';
-    
-    if (prompt.toLowerCase().includes('function')) {
-      code = `// Generated Function\nfunction ${extractName(prompt) || 'myFunction'}(params) {\n  // TODO: Implement logic\n  return result;\n}\n\nmodule.exports = ${extractName(prompt) || 'myFunction'};`;
-    } else if (prompt.toLowerCase().includes('class')) {
-      code = `// Generated Class\nclass ${extractName(prompt) || 'MyClass'} {\n  constructor() {\n    // Initialize\n  }\n  \n  method() {\n    // TODO: Implement\n  }\n}\n\nmodule.exports = ${extractName(prompt) || 'MyClass'};`;
-    } else if (prompt.toLowerCase().includes('react') || prompt.toLowerCase().includes('component')) {
-      code = `import React, { useState } from 'react';\n\nconst ${extractName(prompt) || 'Component'} = () => {\n  const [state, setState] = useState(null);\n  \n  return (\n    <div>\n      {/* TODO: Add JSX */}\n    </div>\n  );\n};\n\nexport default ${extractName(prompt) || 'Component'};`;
-    } else if (prompt.toLowerCase().includes('api') || prompt.toLowerCase().includes('fetch')) {
-      code = `// API Call\nasync function fetchData() {\n  try {\n    const response = await fetch('/api/endpoint');\n    const data = await response.json();\n    return data;\n  } catch (error) {\n    console.error('Error fetching data:', error);\n    throw error;\n  }\n}`;
-    } else {
-      code = `// Generated Code\n// ${prompt}\n\n// TODO: Implement your code here`;
+    const lower = prompt.toLowerCase();
+
+    if (lower.includes('function')) {
+      const name = extractName(prompt) || 'myFunction';
+      return `// Generated function\nfunction ${name}(params) {\n  const result = params;\n  return result;\n}\n\nmodule.exports = ${name};`;
     }
-    
-    return code;
+
+    if (lower.includes('class')) {
+      const name = extractName(prompt) || 'MyClass';
+      return `// Generated class\nclass ${name} {\n  constructor() {\n    this.value = 0;\n  }\n}\n\nmodule.exports = ${name};`;
+    }
+
+    if (lower.includes('react') || lower.includes('component')) {
+      const name = extractName(prompt) || 'MyComponent';
+      return `import React from 'react';\n\nexport default function ${name}() {\n  return <div>Hello from ${name}</div>;\n}`;
+    }
+
+    if (lower.includes('api') || lower.includes('fetch')) {
+      return `// API example\nasync function fetchData() {\n  try {\n    const response = await fetch('/api/endpoint');\n    const data = await response.json();\n    return data;\n  } catch (error) {\n    console.error(error);\n  }\n}`;
+    }
+
+    return `// AI understood intent: ${analysis.intent}\n// ${prompt}`;
   } catch (error) {
     return `// Error generating code: ${error.message}`;
   }
@@ -124,648 +116,163 @@ function extractName(text) {
   return match ? match[1] : null;
 }
 
-// HTML Dashboard
-const htmlDashboard = `
-<!DOCTYPE html>
+function buildHtml() {
+  return `<!doctype html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>PowerfulAI - Claude-like Chat</title>
-    <style>
-        * {
-            margin: 0;
-            padding: 0;
-            box-sizing: border-box;
-        }
-        
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif;
-            background: #fff;
-            height: 100vh;
-            overflow: hidden;
-        }
-        
-        .container {
-            display: flex;
-            height: 100vh;
-        }
-        
-        .sidebar {
-            width: 260px;
-            background: #f7f7f8;
-            border-right: 1px solid #d1d5db;
-            display: flex;
-            flex-direction: column;
-            overflow-y: auto;
-        }
-        
-        .sidebar-header {
-            padding: 16px;
-            border-bottom: 1px solid #d1d5db;
-        }
-        
-        .new-chat-btn {
-            width: 100%;
-            padding: 10px 16px;
-            background: #10a37f;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-weight: 600;
-            transition: background 0.2s;
-        }
-        
-        .new-chat-btn:hover {
-            background: #0d9269;
-        }
-        
-        .chat-list {
-            flex: 1;
-            overflow-y: auto;
-            padding: 8px;
-        }
-        
-        .chat-item {
-            padding: 12px 16px;
-            margin: 4px 0;
-            background: transparent;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            text-align: left;
-            transition: background 0.2s;
-            word-break: break-word;
-            font-size: 0.95em;
-            color: #666;
-        }
-        
-        .chat-item:hover {
-            background: #e5e5e5;
-        }
-        
-        .chat-item.active {
-            background: #10a37f;
-            color: white;
-        }
-        
-        .main {
-            flex: 1;
-            display: flex;
-            flex-direction: column;
-            background: #fff;
-        }
-        
-        .chat-header {
-            padding: 16px;
-            border-bottom: 1px solid #d1d5db;
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-        }
-        
-        .chat-header h1 {
-            font-size: 1.2em;
-            color: #333;
-        }
-        
-        .header-buttons {
-            display: flex;
-            gap: 8px;
-        }
-        
-        .header-btn {
-            padding: 8px 16px;
-            background: #f0f0f0;
-            border: 1px solid #d1d5db;
-            border-radius: 6px;
-            cursor: pointer;
-            font-size: 0.9em;
-            transition: background 0.2s;
-        }
-        
-        .header-btn:hover {
-            background: #e0e0e0;
-        }
-        
-        .messages {
-            flex: 1;
-            overflow-y: auto;
-            padding: 20px;
-            display: flex;
-            flex-direction: column;
-            gap: 16px;
-        }
-        
-        .message {
-            display: flex;
-            gap: 12px;
-            animation: slideIn 0.3s ease-out;
-        }
-        
-        @keyframes slideIn {
-            from {
-                opacity: 0;
-                transform: translateY(10px);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
-        }
-        
-        .message.user {
-            justify-content: flex-end;
-        }
-        
-        .message-content {
-            max-width: 70%;
-            padding: 12px 16px;
-            border-radius: 12px;
-            line-height: 1.5;
-            word-wrap: break-word;
-        }
-        
-        .message.assistant .message-content {
-            background: #f0f0f0;
-            color: #333;
-        }
-        
-        .message.user .message-content {
-            background: #10a37f;
-            color: white;
-        }
-        
-        .code-block {
-            background: #1e1e1e;
-            color: #d4d4d4;
-            padding: 12px;
-            border-radius: 6px;
-            overflow-x: auto;
-            margin: 8px 0;
-            font-family: 'Courier New', monospace;
-            font-size: 0.85em;
-        }
-        
-        .code-header {
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 8px;
-            padding-bottom: 8px;
-            border-bottom: 1px solid #333;
-        }
-        
-        .copy-btn {
-            padding: 4px 8px;
-            background: #10a37f;
-            color: white;
-            border: none;
-            border-radius: 4px;
-            cursor: pointer;
-            font-size: 0.8em;
-        }
-        
-        .copy-btn:hover {
-            background: #0d9269;
-        }
-        
-        .input-area {
-            padding: 16px;
-            border-top: 1px solid #d1d5db;
-            background: #fff;
-        }
-        
-        .input-wrapper {
-            display: flex;
-            gap: 8px;
-        }
-        
-        #messageInput {
-            flex: 1;
-            padding: 12px;
-            border: 1px solid #d1d5db;
-            border-radius: 6px;
-            font-size: 1em;
-            font-family: inherit;
-            resize: none;
-            max-height: 100px;
-        }
-        
-        #messageInput:focus {
-            outline: none;
-            border-color: #10a37f;
-            box-shadow: 0 0 0 2px rgba(16, 163, 127, 0.1);
-        }
-        
-        .send-btn {
-            padding: 12px 16px;
-            background: #10a37f;
-            color: white;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-weight: 600;
-            transition: background 0.2s;
-        }
-        
-        .send-btn:hover {
-            background: #0d9269;
-        }
-        
-        .send-btn:disabled {
-            background: #ccc;
-            cursor: not-allowed;
-        }
-        
-        .loading {
-            display: inline-block;
-            width: 4px;
-            height: 4px;
-            background: #10a37f;
-            border-radius: 50%;
-            animation: blink 1s infinite;
-        }
-        
-        .loading:nth-child(2) {
-            animation-delay: 0.2s;
-        }
-        
-        .loading:nth-child(3) {
-            animation-delay: 0.4s;
-        }
-        
-        @keyframes blink {
-            0%, 100% { opacity: 0.3; }
-            50% { opacity: 1; }
-        }
-        
-        .training-modal {
-            display: none;
-            position: fixed;
-            top: 0;
-            left: 0;
-            right: 0;
-            bottom: 0;
-            background: rgba(0,0,0,0.5);
-            z-index: 1000;
-            align-items: center;
-            justify-content: center;
-        }
-        
-        .training-modal.show {
-            display: flex;
-        }
-        
-        .training-content {
-            background: white;
-            border-radius: 12px;
-            padding: 24px;
-            width: 90%;
-            max-width: 500px;
-            max-height: 80vh;
-            overflow-y: auto;
-        }
-        
-        .training-content h2 {
-            margin-bottom: 16px;
-            color: #333;
-        }
-        
-        .form-group {
-            margin-bottom: 16px;
-        }
-        
-        .form-group label {
-            display: block;
-            margin-bottom: 8px;
-            font-weight: 600;
-            color: #333;
-        }
-        
-        .form-group textarea, .form-group input {
-            width: 100%;
-            padding: 8px;
-            border: 1px solid #d1d5db;
-            border-radius: 6px;
-            font-family: inherit;
-        }
-        
-        .modal-buttons {
-            display: flex;
-            gap: 8px;
-            justify-content: flex-end;
-        }
-        
-        .modal-btn {
-            padding: 8px 16px;
-            border: none;
-            border-radius: 6px;
-            cursor: pointer;
-            font-weight: 600;
-        }
-        
-        .modal-btn.primary {
-            background: #10a37f;
-            color: white;
-        }
-        
-        .modal-btn.secondary {
-            background: #f0f0f0;
-            color: #333;
-        }
-    </style>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PowerfulAI</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f5f7fb; color: #111; }
+    .app { display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
+    .sidebar { background: #fff; border-right: 1px solid #e5e7eb; padding: 16px; overflow: auto; }
+    .sidebar button { width: 100%; padding: 10px; margin-bottom: 8px; background: #10a37f; color: white; border: none; border-radius: 8px; cursor: pointer; }
+    .chat-list button { background: #f3f4f6; color: #111; margin-bottom: 8px; }
+    .main { display: flex; flex-direction: column; height: 100vh; }
+    .header { padding: 16px 20px; border-bottom: 1px solid #e5e7eb; background: #fff; display: flex; justify-content: space-between; align-items: center; }
+    .messages { flex: 1; padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+    .bubble { max-width: 70%; padding: 12px 14px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #10a37f; color: white; }
+    .assistant { align-self: flex-start; background: #fff; border: 1px solid #e5e7eb; }
+    .composer { padding: 16px; border-top: 1px solid #e5e7eb; background: #fff; }
+    .composer textarea { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; resize: vertical; min-height: 48px; }
+    .composer button { margin-top: 8px; padding: 10px 14px; background: #10a37f; color: white; border: none; border-radius: 8px; cursor: pointer; }
+    .small { font-size: 12px; color: #666; }
+  </style>
 </head>
 <body>
-    <div class="container">
-        <!-- Sidebar -->
-        <div class="sidebar">
-            <div class="sidebar-header">
-                <button class="new-chat-btn" onclick="createNewChat()">+ New Chat</button>
-            </div>
-            <div class="chat-list" id="chatList"></div>
-            <div style="padding: 12px; border-top: 1px solid #d1d5db;">
-                <button class="header-btn" style="width: 100%; background: #f0f0f0;" onclick="openTrainingModal()">🎓 Train AI</button>
-            </div>
-        </div>
-        
-        <!-- Main Chat Area -->
-        <div class="main">
-            <div class="chat-header">
-                <h1 id="chatTitle">PowerfulAI</h1>
-                <div class="header-buttons">
-                    <button class="header-btn" onclick="downloadChat()">⬇️ Download</button>
-                    <button class="header-btn" onclick="deleteChat()">🗑️ Delete</button>
-                </div>
-            </div>
-            
-            <div class="messages" id="messages"></div>
-            
-            <div class="input-area">
-                <div class="input-wrapper">
-                    <textarea id="messageInput" placeholder="Ask me anything... (Shift+Enter to send)" rows="1"></textarea>
-                    <button class="send-btn" id="sendBtn" onclick="sendMessage()">Send</button>
-                </div>
-            </div>
-        </div>
-    </div>
-    
-    <!-- Training Modal -->
-    <div class="training-modal" id="trainingModal">
-        <div class="training-content">
-            <h2>🎓 Train the AI</h2>
-            <div class="form-group">
-                <label>Training Data (one example per line, format: input,label)</label>
-                <textarea id="trainingData" placeholder="1,2,3,4,5,0&#10;2,3,4,5,6,0&#10;8,9,10,11,12,1" rows="6"></textarea>
-            </div>
-            <div class="form-group">
-                <label>Model Name:</label>
-                <input type="text" id="modelName" placeholder="my_model" value="default">
-            </div>
-            <div class="modal-buttons">
-                <button class="modal-btn secondary" onclick="closeTrainingModal()">Cancel</button>
-                <button class="modal-btn primary" onclick="trainModel()">Train Model</button>
-            </div>
-        </div>
-    </div>
-    
-    <script>
-        let currentChatId = null;
-        let chats = {};
-        
-        // Initialize
-        async function init() {
-            await loadAllChats();
-            createNewChat();
-        }
-        
-        // Load all chats
-        async function loadAllChats() {
-            const response = await fetch('/api/chats');
-            const data = await response.json();
-            chats = data;
-            renderChatList();
-        }
-        
-        // Render chat list
-        function renderChatList() {
-            const list = document.getElementById('chatList');
-            list.innerHTML = '';
-            
-            Object.keys(chats).forEach(chatId => {
-                const chat = chats[chatId];
-                const div = document.createElement('button');
-                div.className = 'chat-item' + (chatId === currentChatId ? ' active' : '');
-                div.textContent = chat.title;
-                div.onclick = () => selectChat(chatId);
-                list.appendChild(div);
-            });
-        }
-        
-        // Create new chat
-        function createNewChat() {
-            fetch('/api/chat', { method: 'POST' })
-                .then(r => r.json())
-                .then(data => {
-                    chats[data.id] = data;
-                    selectChat(data.id);
-                    renderChatList();
-                });
-        }
-        
-        // Select chat
-        function selectChat(chatId) {
-            currentChatId = chatId;
-            document.getElementById('chatTitle').textContent = chats[chatId].title;
-            renderMessages();
-            renderChatList();
-        }
-        
-        // Render messages
-        function renderMessages() {
-            const messagesDiv = document.getElementById('messages');
-            messagesDiv.innerHTML = '';
-            
-            const messages = chats[currentChatId].messages || [];
-            messages.forEach(msg => {
-                const div = document.createElement('div');
-                div.className = 'message ' + msg.role;
-                
-                const content = document.createElement('div');
-                content.className = 'message-content';
-                
-                if (msg.code) {
-                    const codeBlock = document.createElement('div');
-                    codeBlock.className = 'code-block';
-                    
-                    const header = document.createElement('div');
-                    header.className = 'code-header';
-                    header.innerHTML = '<span>Code</span><button class="copy-btn" onclick="copyCode(this)">Copy</button>';
-                    
-                    const pre = document.createElement('pre');
-                    pre.textContent = msg.code;
-                    
-                    codeBlock.appendChild(header);
-                    codeBlock.appendChild(pre);
-                    content.appendChild(codeBlock);
-                    
-                    const text = document.createElement('div');
-                    text.textContent = msg.content;
-                    content.appendChild(text);
-                } else {
-                    content.textContent = msg.content;
-                }
-                
-                div.appendChild(content);
-                messagesDiv.appendChild(div);
-            });
-            
-            messagesDiv.scrollTop = messagesDiv.scrollHeight;
-        }
-        
-        // Send message
-        async function sendMessage() {
-            const input = document.getElementById('messageInput');
-            const message = input.value.trim();
-            
-            if (!message) return;
-            
-            input.value = '';
-            document.getElementById('sendBtn').disabled = true;
-            
-            // Add user message
-            const userMsg = { role: 'user', content: message };
-            chats[currentChatId].messages.push(userMsg);
-            renderMessages();
-            
-            try {
-                // Send to AI
-                const response = await fetch('/api/message', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        chatId: currentChatId,
-                        message: message
-                    })
-                });
-                
-                const data = await response.json();
-                
-                // Add AI response
-                chats[currentChatId].messages.push({
-                    role: 'assistant',
-                    content: data.response,
-                    code: data.code || null
-                });
-                
-                // Update chat title if first message
-                if (chats[currentChatId].messages.length === 2) {
-                    chats[currentChatId].title = message.substring(0, 30) + (message.length > 30 ? '...' : '');
-                }
-                
-                renderMessages();
-                renderChatList();
-            } catch (error) {
-                console.error('Error:', error);
-            }
-            
-            document.getElementById('sendBtn').disabled = false;
-        }
-        
-        // Copy code
-        function copyCode(btn) {
-            const code = btn.closest('.code-block').querySelector('pre').textContent;
-            navigator.clipboard.writeText(code);
-            btn.textContent = '✓ Copied';
-            setTimeout(() => btn.textContent = 'Copy', 2000);
-        }
-        
-        // Download chat
-        function downloadChat() {
-            if (!currentChatId) return;
-            const chat = chats[currentChatId];
-            const data = JSON.stringify(chat, null, 2);
-            const blob = new Blob([data], { type: 'application/json' });
-            const url = URL.createObjectURL(blob);
-            const a = document.createElement('a');
-            a.href = url;
-            a.download = \`chat-\${chat.title.replace(/\\s+/g, '-')}-\${new Date().toISOString().split('T')[0]}.json\`;
-            a.click();
-        }
-        
-        // Delete chat
-        function deleteChat() {
-            if (!currentChatId || confirm('Delete this chat?')) {
-                fetch(\`/api/chat/\${currentChatId}\`, { method: 'DELETE' })
-                    .then(() => {
-                        delete chats[currentChatId];
-                        createNewChat();
-                        renderChatList();
-                    });
-            }
-        }
-        
-        // Training modal
-        function openTrainingModal() {
-            document.getElementById('trainingModal').classList.add('show');
-        }
-        
-        function closeTrainingModal() {
-            document.getElementById('trainingModal').classList.remove('show');
-        }
-        
-        async function trainModel() {
-            const data = document.getElementById('trainingData').value;
-            const modelName = document.getElementById('modelName').value;
-            
-            if (!data) {
-                alert('Please enter training data');
-                return;
-            }
-            
-            const lines = data.split('\\n').filter(l => l.trim());
-            const trainingData = lines.map(line => {
-                const parts = line.split(',').map(p => parseFloat(p.trim()));
-                return parts;
-            });
-            
-            try {
-                const response = await fetch('/api/train', {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        modelName: modelName,
-                        data: trainingData
-                    })
-                });
-                
-                const result = await response.json();
-                alert('✅ Model trained!\\nAccuracy: ' + (result.accuracy * 100).toFixed(2) + '%');
-                closeTrainingModal();
-            } catch (error) {
-                alert('Error training model: ' + error.message);
-            }
-        }
-        
-        // Auto-save on message input
-        document.getElementById('messageInput').addEventListener('keydown', (e) => {
-            if (e.key === 'Enter' && e.shiftKey) {
-                sendMessage();
-            }
-        });
-        
-        // Initialize on load
-        window.addEventListener('load', init);
-    </script>
-</body>
-</html>
-`;
+  <div class="app">
+    <aside class="sidebar">
+      <button onclick="createChat()">+ New Chat</button>
+      <div id="chatList"></div>
+    </aside>
+    <section class="main">
+      <div class="header">
+        <strong id="chatTitle">PowerfulAI</strong>
+        <span class="small">Local demo chat</span>
+      </div>
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <textarea id="messageInput" placeholder="Ask anything..."></textarea>
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </section>
+  </div>
 
-// Create HTTP Server
+  <script>
+    let currentChatId = null;
+    let chats = {};
+
+    async function init() {
+      await loadChats();
+      if (!currentChatId && Object.keys(chats).length) {
+        selectChat(Object.keys(chats)[0]);
+      } else if (!currentChatId) {
+        await createChat();
+      }
+    }
+
+    async function loadChats() {
+      const res = await fetch('/api/chats');
+      const data = await res.json();
+      chats = data || {};
+      renderChatList();
+    }
+
+    async function createChat() {
+      const res = await fetch('/api/chat', { method: 'POST' });
+      const chat = await res.json();
+      chats[chat.id] = chat;
+      selectChat(chat.id);
+      renderChatList();
+    }
+
+    function selectChat(id) {
+      currentChatId = id;
+      const chat = chats[id];
+      if (!chat) return;
+      document.getElementById('chatTitle').textContent = chat.title || 'PowerfulAI';
+      renderMessages();
+      renderChatList();
+    }
+
+    function renderChatList() {
+      const list = document.getElementById('chatList');
+      list.innerHTML = '';
+      Object.entries(chats).forEach(([id, chat]) => {
+        const btn = document.createElement('button');
+        btn.textContent = chat.title || 'Untitled Chat';
+        btn.onclick = () => selectChat(id);
+        if (id === currentChatId) btn.style.background = '#d1fae5';
+        list.appendChild(btn);
+      });
+    }
+
+    function renderMessages() {
+      const container = document.getElementById('messages');
+      const chat = chats[currentChatId];
+      container.innerHTML = '';
+      if (!chat || !Array.isArray(chat.messages)) return;
+      chat.messages.forEach(msg => {
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble ' + msg.role;
+        bubble.textContent = msg.content;
+        container.appendChild(bubble);
+      });
+      container.scrollTop = container.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById('messageInput');
+      const message = input.value.trim();
+      if (!message || !currentChatId) return;
+
+      const userMsg = { role: 'user', content: message };
+      chats[currentChatId].messages.push(userMsg);
+      renderMessages();
+      input.value = '';
+
+      const res = await fetch('/api/message', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chatId: currentChatId, message })
+      });
+      const data = await res.json();
+
+      chats[currentChatId].messages.push({ role: 'assistant', content: data.response || data.error || 'No response' });
+      if (data.code) {
+        chats[currentChatId].messages.push({ role: 'assistant', content: 'Generated code:\n' + data.code });
+      }
+      renderMessages();
+    }
+
+    document.getElementById('messageInput').addEventListener('keydown', (e) => {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    window.addEventListener('load', init);
+  </script>
+</body>
+</html>`;
+}
+
+function sendJson(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'application/json' });
+  res.end(JSON.stringify(payload));
+}
+
+function sendText(res, statusCode, payload) {
+  res.writeHead(statusCode, { 'Content-Type': 'text/html; charset=utf-8' });
+  res.end(payload);
+}
+
 const server = http.createServer(async (req, res) => {
-  const parsedUrl = url.parse(req.url, true);
-  const pathname = parsedUrl.pathname;
+  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const pathname = requestUrl.pathname;
 
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, DELETE, OPTIONS');
@@ -778,28 +285,23 @@ const server = http.createServer(async (req, res) => {
   }
 
   try {
-    // Dashboard
     if (pathname === '/' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
-      res.end(htmlDashboard);
+      sendText(res, 200, buildHtml());
       return;
     }
 
-    // API: Get all chats
     if (pathname === '/api/chats' && req.method === 'GET') {
-      const chats = getAllChats();
-      const result = {};
-      for (const chat of chats) {
-        result[chat.id] = loadChat(chat.id);
+      const chats = {};
+      for (const chat of getAllChats()) {
+        const fullChat = loadChat(chat.id);
+        if (fullChat) chats[chat.id] = fullChat;
       }
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(result));
+      sendJson(res, 200, chats);
       return;
     }
 
-    // API: Create new chat
     if (pathname === '/api/chat' && req.method === 'POST') {
-      const chatId = 'chat_' + Date.now() + '_' + Math.random().toString(36).substr(2, 9);
+      const chatId = 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9);
       const chat = {
         id: chatId,
         title: 'New Chat',
@@ -808,128 +310,86 @@ const server = http.createServer(async (req, res) => {
         messages: []
       };
       saveChat(chatId, chat);
-      res.writeHead(200, { 'Content-Type': 'application/json' });
-      res.end(JSON.stringify(chat));
+      sendJson(res, 200, chat);
       return;
     }
 
-    // API: Delete chat
     if (pathname.match(/^\/api\/chat\/[\w_]+$/) && req.method === 'DELETE') {
       const chatId = pathname.split('/').pop();
       const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
       if (fs.existsSync(chatFile)) {
         fs.unlinkSync(chatFile);
-        res.writeHead(200, { 'Content-Type': 'application/json' });
-        res.end(JSON.stringify({ success: true }));
       }
+      sendJson(res, 200, { success: true });
       return;
     }
 
-    // API: Send message
     if (pathname === '/api/message' && req.method === 'POST') {
       let body = '';
       req.on('data', chunk => body += chunk);
       req.on('end', async () => {
         try {
-          const { chatId, message } = JSON.parse(body);
+          const { chatId, message } = JSON.parse(body || '{}');
           const chat = loadChat(chatId);
-
-          // Get AI response
-          const analysis = await ai.think(message);
-          let aiResponse = analysis.sentiment.sentiment === 'positive' 
-            ? 'I understand! That sounds great. ' 
-            : 'I see. ';
-          
-          aiResponse += `Intent: ${analysis.intent}. ${message.substring(0, 50)}...`;
-
-          // Generate code if requested
-          let code = null;
-          if (message.toLowerCase().includes('code') || 
-              message.toLowerCase().includes('function') ||
-              message.toLowerCase().includes('class')) {
-            code = await generateCode(message, chat);
+          if (!chat) {
+            sendJson(res, 400, { error: 'Chat not found' });
+            return;
           }
 
-          // Update chat
+          const analysis = await ai.think(message);
+          let aiResponse = analysis.sentiment?.sentiment === 'positive'
+            ? 'I understand — that sounds positive. '
+            : 'I see. ';
+
+          aiResponse += `Intent: ${analysis.intent}. ${message.substring(0, 60)}...`;
+
+          let code = null;
+          if (message.toLowerCase().includes('code') || message.toLowerCase().includes('function') || message.toLowerCase().includes('class') || message.toLowerCase().includes('react') || message.toLowerCase().includes('component')) {
+            code = await generateCode(message);
+          }
+
           chat.updated = new Date().toISOString();
           saveChat(chatId, chat);
 
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ response: aiResponse, code: code }));
+          sendJson(res, 200, { response: aiResponse, code });
         } catch (error) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: error.message }));
+          sendJson(res, 400, { error: error.message });
         }
       });
       return;
     }
 
-    // API: Train model
     if (pathname === '/api/train' && req.method === 'POST') {
       let body = '';
       req.on('data', chunk => body += chunk);
       req.on('end', async () => {
         try {
-          const { modelName, data } = JSON.parse(body);
-          
-          if (data.length < 2) {
+          const { modelName, data } = JSON.parse(body || '{}');
+          if (!Array.isArray(data) || data.length < 2) {
             throw new Error('Need at least 2 training examples');
           }
-
-          // Extract labels from last column
-          const labels = data.map(d => d[d.length - 1]);
-          const trainingData = data.map(d => d.slice(0, -1));
-
-          // Train model
+          const labels = data.map(row => row[row.length - 1]);
+          const trainingData = data.map(row => row.slice(0, -1));
           const result = await ai.learn(trainingData, labels);
-
-          // Save model
-          saveModelData({
-            modelName: modelName,
-            accuracy: result.accuracy,
-            trained: new Date().toISOString(),
-            numExamples: trainingData.length
-          });
-
-          res.writeHead(200, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify(result));
+          saveModelData({ modelName, accuracy: result.accuracy, trained: new Date().toISOString() });
+          sendJson(res, 200, result);
         } catch (error) {
-          res.writeHead(400, { 'Content-Type': 'application/json' });
-          res.end(JSON.stringify({ error: error.message }));
+          sendJson(res, 400, { error: error.message });
         }
       });
       return;
     }
 
-    res.writeHead(404, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: 'Not found' }));
-
+    sendJson(res, 404, { error: 'Not found' });
   } catch (error) {
-    res.writeHead(500, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ error: error.message }));
+    sendJson(res, 500, { error: error.message });
   }
 });
 
-// Auto-open browser
-const { spawn } = require('child_process');
-
 server.listen(PORT, () => {
   const url = `http://localhost:${PORT}`;
-  console.log('\n' + '═'.repeat(70));
-  console.log('🚀 PowerfulAI Server Started!');
-  console.log('═'.repeat(70));
-  console.log(`\n📱 Opening: ${url}`);
-  console.log('\n✨ Features:');
-  console.log('   • Claude-like chat interface');
-  console.log('   • AI code generation');
-  console.log('   • Model training');
-  console.log('   • Persistent chat storage');
-  console.log('   • Download chats as JSON');
-  console.log('\n' + '═'.repeat(70) + '\n');
-
-  // Auto-open browser
-  const platform = process.platform;
-  if (platform === 'darwin') spawn('open', [url]);
-  else if (platform === 'win32') spawn('cmd', ['/c', 'start', url]);
+  console.log(`\n🚀 PowerfulAI server running at ${url}`);
+  if (process.platform === 'darwin') spawn('open', [url]);
+  else if (process.platform === 'win32') spawn('cmd', ['/c', 'start', url]);
   else spawn('xdg-open', [url]);
 });
