@@ -44,7 +44,7 @@ function saveModelData(data) {
 }
 
 function loadChat(chatId) {
-  const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
+  const chatFile = path.join(CHATS_DIR, chatId + '.json');
   if (fs.existsSync(chatFile)) {
     try {
       return JSON.parse(fs.readFileSync(chatFile, 'utf8'));
@@ -56,7 +56,7 @@ function loadChat(chatId) {
 }
 
 function saveChat(chatId, chat) {
-  const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
+  const chatFile = path.join(CHATS_DIR, chatId + '.json');
   fs.writeFileSync(chatFile, JSON.stringify(chat, null, 2));
 }
 
@@ -79,41 +79,6 @@ function getAllChats() {
     }
   }
   return chats.sort((a, b) => new Date(b.updated || 0) - new Date(a.updated || 0));
-}
-
-async function generateCode(prompt) {
-  try {
-    const analysis = await ai.think(prompt);
-    const lower = prompt.toLowerCase();
-
-    if (lower.includes('function')) {
-      const name = extractName(prompt) || 'myFunction';
-      return `// Generated function\nfunction ${name}(params) {\n  const result = params;\n  return result;\n}\n\nmodule.exports = ${name};`;
-    }
-
-    if (lower.includes('class')) {
-      const name = extractName(prompt) || 'MyClass';
-      return `// Generated class\nclass ${name} {\n  constructor() {\n    this.value = 0;\n  }\n}\n\nmodule.exports = ${name};`;
-    }
-
-    if (lower.includes('react') || lower.includes('component')) {
-      const name = extractName(prompt) || 'MyComponent';
-      return `import React from 'react';\n\nexport default function ${name}() {\n  return <div>Hello from ${name}</div>;\n}`;
-    }
-
-    if (lower.includes('api') || lower.includes('fetch')) {
-      return `// API example\nasync function fetchData() {\n  try {\n    const response = await fetch('/api/endpoint');\n    const data = await response.json();\n    return data;\n  } catch (error) {\n    console.error(error);\n  }\n}`;
-    }
-
-    return `// AI understood intent: ${analysis.intent}\n// ${prompt}`;
-  } catch (error) {
-    return `// Error generating code: ${error.message}`;
-  }
-}
-
-function extractName(text) {
-  const match = text.match(/(?:function|class|const|component)\s+(\w+)/i);
-  return match ? match[1] : null;
 }
 
 function buildHtml() {
@@ -159,7 +124,6 @@ function buildHtml() {
       </div>
     </section>
   </div>
-
   <script>
     let currentChatId = null;
     let chats = {};
@@ -182,10 +146,12 @@ function buildHtml() {
 
     async function createChat() {
       const res = await fetch('/api/chat', { method: 'POST' });
+      if (!res.ok) throw new Error('Unable to create chat');
       const chat = await res.json();
       chats[chat.id] = chat;
       selectChat(chat.id);
       renderChatList();
+      return chat;
     }
 
     function selectChat(id) {
@@ -200,10 +166,12 @@ function buildHtml() {
     function renderChatList() {
       const list = document.getElementById('chatList');
       list.innerHTML = '';
-      Object.entries(chats).forEach(([id, chat]) => {
+      Object.entries(chats).forEach(function(entry) {
+        const id = entry[0];
+        const chat = entry[1];
         const btn = document.createElement('button');
         btn.textContent = chat.title || 'Untitled Chat';
-        btn.onclick = () => selectChat(id);
+        btn.onclick = function() { selectChat(id); };
         if (id === currentChatId) btn.style.background = '#d1fae5';
         list.appendChild(btn);
       });
@@ -214,7 +182,7 @@ function buildHtml() {
       const chat = chats[currentChatId];
       container.innerHTML = '';
       if (!chat || !Array.isArray(chat.messages)) return;
-      chat.messages.forEach(msg => {
+      chat.messages.forEach(function(msg) {
         const bubble = document.createElement('div');
         bubble.className = 'bubble ' + msg.role;
         bubble.textContent = msg.content;
@@ -226,28 +194,38 @@ function buildHtml() {
     async function sendMessage() {
       const input = document.getElementById('messageInput');
       const message = input.value.trim();
-      if (!message || !currentChatId) return;
-
+      if (!message) return;
+      if (!currentChatId) {
+        await createChat();
+      }
+      if (!currentChatId) {
+        alert('Chat was not initialized');
+        return;
+      }
       const userMsg = { role: 'user', content: message };
       chats[currentChatId].messages.push(userMsg);
       renderMessages();
       input.value = '';
-
-      const res = await fetch('/api/message', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ chatId: currentChatId, message })
-      });
-      const data = await res.json();
-
-      chats[currentChatId].messages.push({ role: 'assistant', content: data.response || data.error || 'No response' });
-      if (data.code) {
-        chats[currentChatId].messages.push({ role: 'assistant', content: 'Generated code:\n' + data.code });
+      try {
+        const res = await fetch('/api/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chatId: currentChatId, message: message })
+        });
+        if (!res.ok) throw new Error('Server returned an error');
+        const data = await res.json();
+        chats[currentChatId].messages.push({ role: 'assistant', content: data.response || data.error || 'No response' });
+        if (data.code) {
+          chats[currentChatId].messages.push({ role: 'assistant', content: 'Generated code:\n' + data.code });
+        }
+        renderMessages();
+      } catch (error) {
+        chats[currentChatId].messages.push({ role: 'assistant', content: 'Error: ' + error.message });
+        renderMessages();
       }
-      renderMessages();
     }
 
-    document.getElementById('messageInput').addEventListener('keydown', (e) => {
+    document.getElementById('messageInput').addEventListener('keydown', function(e) {
       if (e.key === 'Enter' && !e.shiftKey) {
         e.preventDefault();
         sendMessage();
@@ -270,8 +248,38 @@ function sendText(res, statusCode, payload) {
   res.end(payload);
 }
 
+async function generateCode(prompt) {
+  try {
+    const analysis = await ai.think(prompt);
+    const lower = prompt.toLowerCase();
+    if (lower.includes('function')) {
+      const name = extractName(prompt) || 'myFunction';
+      return `// Generated function\nfunction ${name}(params) {\n  return params;\n}`;
+    }
+    if (lower.includes('class')) {
+      const name = extractName(prompt) || 'MyClass';
+      return `// Generated class\nclass ${name} {\n  constructor() {\n    this.value = 0;\n  }\n}`;
+    }
+    if (lower.includes('react') || lower.includes('component')) {
+      const name = extractName(prompt) || 'MyComponent';
+      return `import React from 'react';\nexport default function ${name}() {\n  return <div>Hello from ${name}</div>;\n}`;
+    }
+    if (lower.includes('api') || lower.includes('fetch')) {
+      return `async function fetchData() {\n  const response = await fetch('/api/endpoint');\n  return response.json();\n}`;
+    }
+    return `// AI intent: ${analysis.intent}\n// ${prompt}`;
+  } catch (error) {
+    return `// Error generating code: ${error.message}`;
+  }
+}
+
+function extractName(text) {
+  const match = text.match(/(?:function|class|const|component)\s+(\w+)/i);
+  return match ? match[1] : null;
+}
+
 const server = http.createServer(async (req, res) => {
-  const requestUrl = new URL(req.url, `http://${req.headers.host || 'localhost'}`);
+  const requestUrl = new URL(req.url, 'http://' + (req.headers.host || 'localhost'));
   const pathname = requestUrl.pathname;
 
   res.setHeader('Access-Control-Allow-Origin', '*');
@@ -314,45 +322,47 @@ const server = http.createServer(async (req, res) => {
       return;
     }
 
-    if (pathname.match(/^\/api\/chat\/[\w_]+$/) && req.method === 'DELETE') {
-      const chatId = pathname.split('/').pop();
-      const chatFile = path.join(CHATS_DIR, `${chatId}.json`);
-      if (fs.existsSync(chatFile)) {
-        fs.unlinkSync(chatFile);
-      }
-      sendJson(res, 200, { success: true });
-      return;
-    }
-
     if (pathname === '/api/message' && req.method === 'POST') {
       let body = '';
-      req.on('data', chunk => body += chunk);
+      req.on('data', chunk => {
+        body += chunk;
+      });
       req.on('end', async () => {
         try {
           const { chatId, message } = JSON.parse(body || '{}');
-          const chat = loadChat(chatId);
+          let chat = chatId ? loadChat(chatId) : null;
           if (!chat) {
-            sendJson(res, 400, { error: 'Chat not found' });
-            return;
+            chat = {
+              id: chatId || 'chat_' + Date.now() + '_' + Math.random().toString(36).slice(2, 9),
+              title: 'New Chat',
+              created: new Date().toISOString(),
+              updated: new Date().toISOString(),
+              messages: []
+            };
           }
+          chat.messages = Array.isArray(chat.messages) ? chat.messages : [];
+          chat.messages.push({ role: 'user', content: message || '' });
 
-          const analysis = await ai.think(message);
+          const analysis = await ai.think(message || '');
           let aiResponse = analysis.sentiment?.sentiment === 'positive'
             ? 'I understand — that sounds positive. '
             : 'I see. ';
-
-          aiResponse += `Intent: ${analysis.intent}. ${message.substring(0, 60)}...`;
+          aiResponse += 'Intent: ' + analysis.intent + '. ' + String(message || '').slice(0, 60) + '...';
 
           let code = null;
-          if (message.toLowerCase().includes('code') || message.toLowerCase().includes('function') || message.toLowerCase().includes('class') || message.toLowerCase().includes('react') || message.toLowerCase().includes('component')) {
+          if (message && (message.toLowerCase().includes('code') || message.toLowerCase().includes('function') || message.toLowerCase().includes('class') || message.toLowerCase().includes('react') || message.toLowerCase().includes('component'))) {
             code = await generateCode(message);
           }
 
+          chat.messages.push({ role: 'assistant', content: aiResponse });
+          if (code) {
+            chat.messages.push({ role: 'assistant', content: 'Generated code:\n' + code });
+          }
           chat.updated = new Date().toISOString();
-          saveChat(chatId, chat);
-
-          sendJson(res, 200, { response: aiResponse, code });
+          saveChat(chat.id, chat);
+          sendJson(res, 200, { response: aiResponse, code, chatId: chat.id });
         } catch (error) {
+          console.error(error);
           sendJson(res, 400, { error: error.message });
         }
       });
@@ -361,7 +371,9 @@ const server = http.createServer(async (req, res) => {
 
     if (pathname === '/api/train' && req.method === 'POST') {
       let body = '';
-      req.on('data', chunk => body += chunk);
+      req.on('data', chunk => {
+        body += chunk;
+      });
       req.on('end', async () => {
         try {
           const { modelName, data } = JSON.parse(body || '{}');
@@ -387,9 +399,13 @@ const server = http.createServer(async (req, res) => {
 });
 
 server.listen(PORT, () => {
-  const url = `http://localhost:${PORT}`;
-  console.log(`\n🚀 PowerfulAI server running at ${url}`);
-  if (process.platform === 'darwin') spawn('open', [url]);
-  else if (process.platform === 'win32') spawn('cmd', ['/c', 'start', url]);
-  else spawn('xdg-open', [url]);
+  const url = 'http://localhost:' + PORT;
+  console.log('\n🚀 PowerfulAI server running at ' + url);
+  if (process.platform === 'darwin') {
+    spawn('open', [url]);
+  } else if (process.platform === 'win32') {
+    spawn('cmd', ['/c', 'start', url]);
+  } else {
+    spawn('xdg-open', [url]);
+  }
 });
