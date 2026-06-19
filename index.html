@@ -1,0 +1,154 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PowerfulAI</title>
+  <style>
+    body { font-family: Arial, sans-serif; margin: 0; background: #f5f7fb; color: #111; }
+    .app { display: grid; grid-template-columns: 280px 1fr; height: 100vh; }
+    .sidebar { background: #fff; border-right: 1px solid #e5e7eb; padding: 16px; overflow: auto; }
+    .sidebar button { width: 100%; padding: 10px; margin-bottom: 8px; background: #10a37f; color: white; border: none; border-radius: 8px; cursor: pointer; }
+    .chat-list button { background: #f3f4f6; color: #111; margin-bottom: 8px; }
+    .main { display: flex; flex-direction: column; height: 100vh; }
+    .header { padding: 16px 20px; border-bottom: 1px solid #e5e7eb; background: #fff; display: flex; justify-content: space-between; align-items: center; }
+    .messages { flex: 1; padding: 20px; overflow: auto; display: flex; flex-direction: column; gap: 12px; }
+    .bubble { max-width: 70%; padding: 12px 14px; border-radius: 12px; line-height: 1.45; white-space: pre-wrap; }
+    .user { align-self: flex-end; background: #10a37f; color: white; }
+    .assistant { align-self: flex-start; background: #fff; border: 1px solid #e5e7eb; }
+    .composer { padding: 16px; border-top: 1px solid #e5e7eb; background: #fff; }
+    .composer textarea { width: 100%; padding: 10px; border: 1px solid #d1d5db; border-radius: 8px; resize: vertical; min-height: 48px; }
+    .composer button { margin-top: 8px; padding: 10px 14px; background: #10a37f; color: white; border: none; border-radius: 8px; cursor: pointer; }
+    .small { font-size: 12px; color: #666; }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <aside class="sidebar">
+      <button onclick="createChat()">+ New Chat</button>
+      <div id="chatList"></div>
+    </aside>
+    <section class="main">
+      <div class="header">
+        <strong id="chatTitle">PowerfulAI</strong>
+        <span class="small">Local demo chat</span>
+      </div>
+      <div id="messages" class="messages"></div>
+      <div class="composer">
+        <textarea id="messageInput" placeholder="Ask anything..."></textarea>
+        <button onclick="sendMessage()">Send</button>
+      </div>
+    </section>
+  </div>
+  <script>
+    let currentChatId = null;
+    let chats = {};
+
+    async function init() {
+      await loadChats();
+      if (!currentChatId && Object.keys(chats).length) {
+        selectChat(Object.keys(chats)[0]);
+      } else if (!currentChatId) {
+        await createChat();
+      }
+    }
+
+    async function loadChats() {
+      const res = await fetch('/api/chats');
+      const data = await res.json();
+      chats = data || {};
+      renderChatList();
+    }
+
+    async function createChat() {
+      const res = await fetch('/api/chat', { method: 'POST' });
+      if (!res.ok) throw new Error('Unable to create chat');
+      const chat = await res.json();
+      chats[chat.id] = chat;
+      selectChat(chat.id);
+      renderChatList();
+      return chat;
+    }
+
+    function selectChat(id) {
+      currentChatId = id;
+      const chat = chats[id];
+      if (!chat) return;
+      document.getElementById('chatTitle').textContent = chat.title || 'PowerfulAI';
+      renderMessages();
+      renderChatList();
+    }
+
+    function renderChatList() {
+      const list = document.getElementById('chatList');
+      list.innerHTML = '';
+      Object.entries(chats).forEach(function(entry) {
+        const id = entry[0];
+        const chat = entry[1];
+        const btn = document.createElement('button');
+        btn.textContent = chat.title || 'Untitled Chat';
+        btn.onclick = function() { selectChat(id); };
+        if (id === currentChatId) btn.style.background = '#d1fae5';
+        list.appendChild(btn);
+      });
+    }
+
+    function renderMessages() {
+      const container = document.getElementById('messages');
+      const chat = chats[currentChatId];
+      container.innerHTML = '';
+      if (!chat || !Array.isArray(chat.messages)) return;
+      chat.messages.forEach(function(msg) {
+        const bubble = document.createElement('div');
+        bubble.className = 'bubble ' + msg.role;
+        bubble.textContent = msg.content;
+        container.appendChild(bubble);
+      });
+      container.scrollTop = container.scrollHeight;
+    }
+
+    async function sendMessage() {
+      const input = document.getElementById('messageInput');
+      const message = input.value.trim();
+      if (!message) return;
+      if (!currentChatId) {
+        await createChat();
+      }
+      if (!currentChatId) {
+        alert('Chat was not initialized');
+        return;
+      }
+      const userMsg = { role: 'user', content: message };
+      chats[currentChatId].messages.push(userMsg);
+      renderMessages();
+      input.value = '';
+      try {
+        const res = await fetch('/api/message', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ chatId: currentChatId, message: message })
+        });
+        if (!res.ok) throw new Error('Server returned an error');
+        const data = await res.json();
+        chats[currentChatId].messages.push({ role: 'assistant', content: data.response || data.error || 'No response' });
+        if (data.code) {
+          chats[currentChatId].messages.push({ role: 'assistant', content: 'Generated code:\n' + data.code });
+        }
+        renderMessages();
+      } catch (error) {
+        chats[currentChatId].messages.push({ role: 'assistant', content: 'Error: ' + error.message });
+        renderMessages();
+      }
+    }
+
+    document.getElementById('messageInput').addEventListener('keydown', function(e) {
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        sendMessage();
+      }
+    });
+
+    window.addEventListener('load', init);
+  </script>
+</body>
+</html>
